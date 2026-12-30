@@ -1,0 +1,16 @@
+# Keep device images, firmware, credentials, backups and raw captures out of Git.
+*.img
+*.bin
+*.elf
+*.ko
+*.dtb
+*.dtbo
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.raw
+*.key
+*.pem
+*.nmconnection
+.env
