@@ -31,3 +31,8 @@ The pipeline is conceptually:
 4. Run python3 replace_vendor_boot_dtb.py <stock-vendor_boot.img> <new-dtb0.dtb> <output.img>. The script verifies the header, DTB table, preserved other DTBs, vendor ramdisk and AVB footer, and preserves image size.
 
 **Important limitation:** the source tree is OEM-derived and the required stock DTB/vendor_boot are not redistributed here. This repository provides transformation tools, not the vendor base payload. Also, current local tool output does not byte-reproduce the archived hybrid DTS/vendor_boot candidate; this tooling must not be presented as a reproducible build of that tested artifact until the exact source inputs and matching generator revision are recovered and verified. Treat this track as experimental; do not flash output based only on this page.
+
+
+### Archived device-tree artifacts (not a reproducible release)
+
+The repository now also includes the saved [hybrid DTS](../../src/devicetree/a15-hybrid.dts) and [ML node fragment](../../src/devicetree/ml_nodes.inc). These are archived engineering artifacts, distinct from generated output. The saved DTS is 670,338 bytes; output from the currently published generator was 648,889 bytes and did not match it. A vendor_boot image produced from the saved DTB also did not match the historically validated candidate. Therefore this source is **not established as reproducible, validated for flashing, or safe to deploy**. Do not flash it based on this repository. See the [provenance/redistribution notice](../../src/devicetree/NOTICE.md); OEM-derived content is not automatically covered by the repository MIT license.
