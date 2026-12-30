@@ -18,6 +18,7 @@
 
 ## 文档
 
+- [系统架构与从零到一适配路线](docs/zh-CN/ARCHITECTURE.md) · [End-to-end architecture](docs/en/ARCHITECTURE.md)
 - [项目状态](docs/zh-CN/STATUS.md) · [English status](docs/en/STATUS.md)
 - [适配历程](docs/zh-CN/HISTORY.md) · [Bring-up history](docs/en/HISTORY.md)
 - [功能矩阵](docs/zh-CN/SUPPORT-MATRIX.md) · [Support matrix](docs/en/SUPPORT-MATRIX.md)
