@@ -1,0 +1,317 @@
+#!/bin/sh
+# GT 2 Pro / RMX3300, Route A r6. Modes selected at build time.
+# Only the boot mode may mount the pinned Linux filesystem read-write.
+export PATH=/bin:/sbin HOME=/root TERM=vt100
+umask 022
+UDC=a600000.dwc3
+UUID=5333edc72e07402c996ba36251fe481d
+G=/sys/kernel/config/usb_gadget/routea
+R=/mnt/root
+D=/run/routeA
+MOD=/lib/modules
+BOUND=0
+NET=0
+ACM=0
+ROOTDEV=
+TREE=
+MODE=diag
+
+pick_udc() {
+    [ -e "$1/$UDC" ] || return 1
+    printf '%s\n' "$UDC"
+}
+# Only a single kernel-reported userdata partition is eligible. No positional fallback.
+partition() {
+    local f line name part found
+    found=
+    for f in "$1"/*/uevent; do
+        [ -r "$f" ] || continue
+        name= part=
+        while IFS= read -r line; do
+            case "$line" in
+                PARTNAME=userdata) name=1 ;;
+                DEVTYPE=partition) part=1 ;;
+            esac
+        done < "$f"
+        [ "$name:$part" = 1:1 ] || continue
+        [ -z "$found" ] || return 1
+        found=${f%/uevent}
+    done
+    [ -n "$found" ] || return 1
+    printf '%s\n' "${found##*/}"
+}
+hex_at() { od -An -tx1 -j "$2" -N "$3" "$1" | tr -d ' \n'; }
+identity() {
+    [ "$(hex_at "$1" 1080 2)" = 53ef ] &&
+    [ "$(hex_at "$1" 1128 16)" = "$UUID" ] &&
+    [ "$(hex_at "$1" 1144 16)" = 7562756e747500000000000000000000 ]
+}
+valid_tree() {
+    local t
+    for t in dev proc sys run; do
+        [ -d "$1/$t" ] && [ ! -L "$1/$t" ] || return 1
+    done
+    [ -x "$1/usr/lib/systemd/systemd" ] &&
+    [ -x "$1/lib/ld-linux-aarch64.so.1" ] &&
+    [ -x "$1/sbin/init" ] &&
+    grep -qx 'gt2pro-noble-arm64-r6' "$1/etc/route-a-root" &&
+    grep -qx 'ID=ubuntu' "$1/usr/lib/os-release"
+}
+log() {
+    local t rest
+    read -r t rest < /proc/uptime || t=0
+    printf '%s %s\n' "$t" "$*" >> "$D/trace"
+    printf '<5>routeA: %s\n' "$*" > /dev/kmsg 2>/dev/null || :
+}
+back() {
+    # Never trigger a kernel panic or format a partition.
+    sync
+    /bin/to-fbl
+    while :; do sleep 60; done
+}
+bad() {
+    log "STOP: $*"
+    if [ "$ACM" = 1 ]; then report; fi
+    sleep 5
+    back
+}
+node() { [ -c "/dev/$1" ] || mknod -m "$4" "/dev/$1" c "$2" "$3"; }
+early() {
+    mkdir -p /proc /sys /dev /run /tmp "$R" || back
+    mount -t proc proc /proc || back
+    mount -t sysfs sysfs /sys || back
+    mount -t tmpfs -o mode=0755,nosuid,size=32m tmpfs /dev || back
+    node null 1 3 666 || back
+    node console 5 1 600
+    node kmsg 1 11 600
+    node zero 1 5 666
+    node random 1 8 666
+    node urandom 1 9 666
+    node tty 5 0 666
+    node full 1 7 666
+    mount -t tmpfs -o mode=0755,nosuid,nodev,size=128m tmpfs /run || back
+    mkdir -p /dev/pts /dev/shm "$D" || back
+    chmod 700 "$D"
+    exec </dev/null >>"$D/init.log" 2>&1
+    log "r6 mode=$MODE kernel=$(uname -r)"
+    mount -t devpts -o mode=0620,gid=5,ptmxmode=0666 devpts /dev/pts || bad devpts
+    ln -sf pts/ptmx /dev/ptmx
+    ln -sf /proc/self/fd /dev/fd
+    ln -sf /proc/self/fd/0 /dev/stdin
+    ln -sf /proc/self/fd/1 /dev/stdout
+    ln -sf /proc/self/fd/2 /dev/stderr
+    mount -t configfs configfs /sys/kernel/config || log configfs-failed
+    mount -t debugfs debugfs /sys/kernel/debug || log debugfs-unavailable
+    echo 5 > /proc/sys/kernel/panic
+    mdev -s
+}
+load_group() {
+    local m n pid rc
+    [ -s "/routea/$1.list" ] || bad "missing $1"
+    while read -r m; do
+        [ -n "$m" ] || continue
+        n=$(printf '%s' "$m" | tr '-' '_')
+        [ -d "/sys/module/$n" ] && continue
+        log "BEGIN $m"
+        insmod "$MOD/$m.ko" >>"$D/insmod.log" 2>&1 &
+        pid=$!
+        # Bound blocked probes without waiting for a process stuck in D state.
+        n=0
+        while kill -0 "$pid" 2>/dev/null; do
+            if [ "$n" -ge 80 ]; then
+                log "TIMEOUT $m"; kill -KILL "$pid" 2>/dev/null
+                break
+            fi
+            sleep 0.05
+            n=$((n+1))
+        done
+        if [ "$n" -lt 80 ]; then
+            wait "$pid"; rc=$?
+            log "END $m rc=$rc"
+        fi
+    done < "/routea/$1.list"
+}
+attr() { printf '%s\n' "$2" > "$G/$1"; }
+gadget() {
+    local f c
+    f=functions/rndis.usb0
+    c=configs/c.1
+    mkdir "$G" || return 1
+    attr idVendor 0x1d6b && attr idProduct 0x0104 &&
+    attr bcdUSB 0x0200 && attr bDeviceClass 0xef &&
+    attr bDeviceSubClass 0x02 && attr bDeviceProtocol 0x01 || return 1
+    mkdir -p "$G/strings/0x409" "$G/$c/strings/0x409" || return 1
+    attr strings/0x409/serialnumber "gt2pro-r6-$MODE"
+    attr strings/0x409/manufacturer RouteA
+    attr strings/0x409/product "GT2Pro Linux $MODE"
+    attr "$c/strings/0x409/configuration" "$MODE"
+    attr "$c/MaxPower" 250
+    if mkdir "$G/$f"; then
+        attr "$f/dev_addr" 02:42:33:00:00:01
+        attr "$f/host_addr" 02:42:33:00:00:02
+        if [ -d "$G/os_desc" ]; then
+            attr os_desc/use 1
+            attr os_desc/b_vendor_code 0xcd
+            attr os_desc/qw_sign MSFT100
+            attr "$f/os_desc/interface.rndis/compatible_id" RNDIS
+            attr "$f/os_desc/interface.rndis/sub_compatible_id" 5162001
+            ln -s "$G/$c" "$G/os_desc/c.1"
+        fi
+        ln -s "$G/$f" "$G/$c/rndis.usb0" && NET=1
+    fi
+    # Diagnostic ACM emits status only. Never expose the rootfs autologin getty.
+    if [ "$MODE" = diag ]; then
+        mkdir "$G/functions/acm.usb0" &&
+        ln -s "$G/functions/acm.usb0" "$G/$c/acm.usb0" && ACM=1
+    fi
+    [ "$NET" = 1 ] || [ "$ACM" = 1 ]
+}
+# Only the onboard Qualcomm controller, and only when not already in use.
+role_request() {
+    local p cur
+    [ "$REQUESTED" != 1 ] || return 0
+    p="$1/a600000.ssusb"
+    [ -L "$p/driver" ] && [ -r "$p/mode" ] && [ -w "$p/mode" ] || return 1
+    case "$(readlink "$p/driver")" in */dwc3-msm|*/msm-dwc3|*/qcom-dwc3) ;; *) return 1 ;; esac
+    cur=$(cat "$p/mode") || return 1
+    case "$cur" in
+        none|unknown|otg|idle|disconnected|not-attached) ;;
+        *) return 1 ;;
+    esac
+    REQUESTED=1
+    log "role: $cur -> peripheral"
+    printf '%s\n' peripheral > "$p/mode" || { log 'role: rejected'; return 1; }
+}
+REQUESTED=0
+bind_usb() {
+    role_request /sys/bus/platform/devices || :
+    [ "$BOUND" = 0 ] || return 0
+    pick_udc /sys/class/udc >/dev/null || return 1
+    [ "$NET" = 1 ] || [ "$ACM" = 1 ] || return 1
+    attr UDC "$UDC" && [ "$(cat "$G/UDC")" = "$UDC" ] || return 1
+    BOUND=1
+    log "bound $UDC rndis=$NET acm=$ACM"
+    mdev -s
+    if [ "$ACM" = 1 ] && [ ! -c /dev/ttyGS0 ] && [ -r /sys/class/tty/ttyGS0/dev ]; then
+        mm=$(cat /sys/class/tty/ttyGS0/dev)
+        node ttyGS0 "${mm%:*}" "${mm#*:}" 600
+    fi
+    if [ "$NET" = 1 ]; then
+        ip link set usb0 up && ip addr add 172.16.42.1/24 dev usb0 || { NET=0; log usb0-address-failed; }
+    fi
+    return 0
+}
+snapshot() {
+    local f
+    {
+        echo "GT2PRO r6 $MODE kernel=$(uname -r)"
+        echo "UDC=$UDC bound=$BOUND net=$NET acm=$ACM root=$ROOTDEV"
+        for f in /sys/class/udc/*; do
+            [ -r "$f/state" ] && echo "$f $(cat "$f/state")"
+        done
+        for f in /sys/bus/platform/devices/*1d84000* /sys/bus/platform/devices/*1d87000* /sys/bus/platform/devices/*a600000* /sys/bus/platform/devices/*88e0000*; do
+            [ -d "$f" ] && echo "$f driver=$(readlink "$f/driver")"
+        done
+        grep -E 'TIMEOUT|rc=[1-9]|STOP|root:|verified|stalled' "$D/trace" | tail -25
+        echo "last module operations:"
+        tail -8 "$D/trace"
+        tail -6 "$D/insmod.log"
+        echo "reboot driver: $(readlink /sys/bus/platform/devices/reboot_reason/driver)"
+        echo "mode: $(cat /sys/bus/platform/devices/a600000.ssusb/mode 2>/dev/null)"
+        echo "role requested=$REQUESTED tree=$TREE"
+        tail -6 "$D/init.log"
+        echo deferred:
+        head -30 /sys/kernel/debug/devices_deferred 2>/dev/null
+    } > "$D/status"
+    cat /proc/modules > "$D/modules"
+    dmesg > "$D/dmesg"
+}
+report() {
+    snapshot
+    if [ "$BOUND:$ACM" = 1:1 ] && [ -c /dev/ttyGS0 ]; then
+        timeout -s KILL 2 sh -c 'cat /run/routeA/status > /dev/ttyGS0' || :
+    fi
+}
+check_root() {
+    local name mm
+    name=$(partition /sys/class/block) || return 1
+    case "$name" in sd[a-z][0-9]*) ;; *) return 1 ;; esac
+    mm=$(cat "/sys/class/block/$name/dev") || return 1
+    case "$mm" in *[!0-9:]*|:*|*:|*:*:*) return 1 ;; *:*) ;; *) return 1 ;; esac
+    # Create our own node for the kernel's current major:minor. Don't trust stale names.
+    [ ! -e /dev/ra-root ] || rm -f /dev/ra-root || return 1
+    mknod -m 600 /dev/ra-root b "${mm%:*}" "${mm#*:}" || return 1
+    identity /dev/ra-root || { log "root: $name identity mismatch"; return 1; }
+    ROOTDEV=/dev/ra-root
+    ROOTMM=$mm
+    log "root: pinned userdata $name $ROOTDEV $mm"
+}
+# MAIN
+[ "$$" = 1 ] || { echo 'Requires PID 1' >&2; exit 64; }
+read -r MODE < /routea/mode || back
+case "$MODE" in boot|diag) ;; *) back ;; esac
+early
+gadget || log gadget-setup-failed
+load_group common
+load_group usb
+bind_usb || log wait-physical-UDC
+load_group storage
+i=0
+while [ "$i" -lt 25 ]; do
+    bind_usb || :
+    if [ -z "$ROOTDEV" ]; then
+        mdev -s
+        check_root || :
+    fi
+    [ "$BOUND" = 1 ] && [ -n "$ROOTDEV" ] && break
+    i=$((i+1)); sleep 1
+done
+mdev -s
+if [ -n "$ROOTDEV" ]; then
+    if mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$ROOTDEV" "$R"; then
+        # noexec affects -x checks; use file checks in read-only inspection.
+        if [ -f "$R/usr/lib/systemd/systemd" ] && [ -f "$R/sbin/init" ] &&
+           [ -f "$R/lib/ld-linux-aarch64.so.1" ] && grep -qx 'ID=ubuntu' "$R/usr/lib/os-release"; then
+            log "verified Ubuntu read-only"
+            TREE=ok
+        fi
+        umount "$R" || bad unmount
+    fi
+fi
+snapshot
+if [ "$MODE" = diag ]; then
+    i=0
+    # A time marker is secondary evidence only when no ACM can be captured.
+    # Unbound: finish at kernel uptime 50s (no verified tree) / 75s (verified).
+    # Bound: keep status streaming until uptime 110s.
+    until_s=50
+    [ "$TREE" != ok ] || until_s=75
+    while [ "$i" -lt 36 ]; do
+        [ "$BOUND" != 1 ] || until_s=110
+        if read -r now rest < /proc/uptime; then
+            [ "${now%%.*}" -lt "$until_s" ] || break
+        fi
+        bind_usb || :
+        report
+        i=$((i+1)); sleep 3
+    done
+    back
+fi
+[ "$TREE" = ok ] || bad root-not-verified
+[ "$BOUND:$NET" = 1:1 ] || bad no-physical-rndis
+# Recheck the pinned device before allowing a normal root mount.
+saved=$ROOTMM
+check_root && [ "$ROOTMM" = "$saved" ] || bad identity-changed
+mount -t ext4 -o ro "$ROOTDEV" "$R" || bad root-mount
+valid_tree "$R" || bad invalid-root-tree
+mount -o remount,rw,noatime "$ROOTDEV" "$R" || bad root-rw
+chmod 666 /dev/null /dev/zero /dev/random /dev/urandom /dev/full /dev/tty || bad standard-nodes
+log "switch_root Ubuntu to $ROOTDEV"
+snapshot
+umount /sys/kernel/debug 2>/dev/null || :
+# Keep /proc until the other trees have been moved. No path redirections after /dev moves.
+for f in run sys dev proc; do
+    /bin/busybox mount -o move "/$f" "$R/$f" || { echo "move $f failed"; back; }
+done
+exec /bin/busybox switch_root "$R" /sbin/init
+
