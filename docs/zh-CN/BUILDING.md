@@ -31,3 +31,8 @@ sha256sum -c SHA256SUMS
 4. 运行 python3 replace_vendor_boot_dtb.py <stock-vendor_boot.img> <new-dtb0.dtb> <output.img>。脚本校验头部、DTB 表、其余 DTB、vendor ramdisk 和 AVB footer，并保持镜像长度。
 
 **重要限制：** 设备树来源于 OEM 数据；对应 stock DTB/vendor_boot 没有再分发到本仓库。仓库公开的是转换工具，不包含厂商基础载荷。另外，当前本地工具输出无法逐字节复现归档的 hybrid DTS/vendor_boot 候选版本；在找回并验证准确输入和对应生成器版本前，不应称其为该已测试工件的可复现构建。此路线仍为实验性，不能只根据本文刷写产物。
+
+
+### 归档设备树工件（不是可复现发行版）
+
+仓库现另行提供保存的 [hybrid DTS](../../src/devicetree/a15-hybrid.dts) 和 [ML 节点片段](../../src/devicetree/ml_nodes.inc)。它们是归档工程工件，不等于当前脚本生成结果。保存的 DTS 为 670,338 字节；当前公开生成器生成 648,889 字节，二者不一致。用保存 DTB 生成的 vendor_boot 也与历史验证候选镜像不一致。因此目前**不能证明该源码可复现、已验证可刷写或适合部署**。不要仅凭本仓库刷入。请先阅读[来源与再分发说明](../../src/devicetree/NOTICE.md)；OEM 派生内容不会自动受仓库 MIT 许可覆盖。
