@@ -18,6 +18,7 @@ These are historical recorded results, not a guarantee of the phone's current st
 
 ## Documentation
 
+- [End-to-end architecture and bring-up path](docs/en/ARCHITECTURE.md) · [系统架构与适配路线](docs/zh-CN/ARCHITECTURE.md)
 - [Status](docs/en/STATUS.md) · [中文状态](docs/zh-CN/STATUS.md)
 - [Bring-up history](docs/en/HISTORY.md) · [适配历程](docs/zh-CN/HISTORY.md)
 - [Support matrix](docs/en/SUPPORT-MATRIX.md) · [功能矩阵](docs/zh-CN/SUPPORT-MATRIX.md)
