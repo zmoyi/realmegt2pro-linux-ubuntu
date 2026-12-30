@@ -22921,4 +22921,3 @@ rpmhcc_ml: 			qcom,rpmhclk {
 		qmi_sensor = "/soc/qmi-ts-sensors";
 	};
 };
-
