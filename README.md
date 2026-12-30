@@ -31,3 +31,5 @@ The R6 scripts are source-only and require device-specific kernel/module/root in
 ## Safety and redistribution
 
 Do not flash or repartition a device based only on this documentation. Preserve a device-specific known-good recovery path. Do not upload private keys, Wi-Fi profiles/passwords, personal backups, raw logs with identifiers, full OEM firmware, or proprietary blobs unless redistribution rights are confirmed. The repository's MIT license applies only to original project documentation and scripts; it does not grant rights to third-party/OEM material.
+
+- [Archived hybrid DTS source](src/devicetree/a15-hybrid.dts) · [ML node fragment](src/devicetree/ml_nodes.inc) · [provenance and redistribution notice](src/devicetree/NOTICE.md). These are saved experimental artifacts, not proven reproducible or ready-to-flash outputs.
